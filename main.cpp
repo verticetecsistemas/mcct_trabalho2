@@ -514,7 +514,8 @@ SolveResult solveSystem(const SparseMatrix& matrix, const std::vector<double>& r
     }
 }
 
-Norms calculateNorms(const std::vector<double>& numerical, int n, double waveNumber) {
+template <typename Field>
+Norms computeNorms(const Field& errorAt, int n) {
     const double h = 1.0 / static_cast<double>(n - 1);
     double l1 = 0.0;
     double l2Squared = 0.0;
@@ -522,11 +523,6 @@ Norms calculateNorms(const std::vector<double>& numerical, int n, double waveNum
     double h2SemiSquared = 0.0;
     double laplacianSquared = 0.0;
     double hInfinity = 0.0;
-
-    auto errorAt = [&](int i, int j) {
-        return numerical[node(i, j, n)] -
-               exactSolution(i * h, j * h, waveNumber);
-    };
 
     for (int j = 0; j < n; ++j) {
         for (int i = 0; i < n; ++i) {
@@ -545,7 +541,7 @@ Norms calculateNorms(const std::vector<double>& numerical, int n, double waveNum
                     (errorAt(i + 1, j + 1) - errorAt(i + 1, j - 1) -
                      errorAt(i - 1, j + 1) + errorAt(i - 1, j - 1)) / (4.0 * h * h);
                 h1SemiSquared += dx * dx + dy * dy;
-                h2SemiSquared += dxx * dxx + dxy * dxy + dyy * dyy;
+                h2SemiSquared += dxx * dxx + 2.0 * dxy * dxy + dyy * dyy;
                 laplacianSquared += (dxx + dyy) * (dxx + dyy);
             }
         }
@@ -559,6 +555,31 @@ Norms calculateNorms(const std::vector<double>& numerical, int n, double waveNum
     return {l2, ell2, cellMeasure * l1, std::sqrt(l2 * l2 + h1Semi * h1Semi),
             std::sqrt(l2 * l2 + h1Semi * h1Semi + laplacianNorm * laplacianNorm),
             h1Semi, h2Semi, hInfinity};
+}
+
+Norms divideNorms(const Norms& a, const Norms& b) {
+    return {a.l2 / b.l2, a.ell2 / b.ell2, a.l1 / b.l1,
+            a.h1 / b.h1, a.h2Laplacian / b.h2Laplacian,
+            a.h1Semi / b.h1Semi, a.h2Semi / b.h2Semi,
+            a.hInfinity / b.hInfinity};
+}
+
+struct NormResults {
+    Norms absolute;
+    Norms relative;
+};
+
+NormResults calculateNorms(const std::vector<double>& numerical, int n,
+                           double waveNumber) {
+    const double h = 1.0 / static_cast<double>(n - 1);
+    const auto exactAt = [&](int i, int j) {
+        return exactSolution(i * h, j * h, waveNumber);
+    };
+    const auto errorAt = [&](int i, int j) {
+        return numerical[node(i, j, n)] - exactAt(i, j);
+    };
+    const Norms absolute = computeNorms(errorAt, n);
+    return {absolute, divideNorms(absolute, computeNorms(exactAt, n))};
 }
 
 void writeSolution(const std::string& filename, const std::vector<double>& values,
@@ -590,14 +611,22 @@ void writeSlice(const std::string& filename, const std::vector<double>& values,
               "secao_y_0.5_numerica,secao_y_0.5_exata\n"
            << std::setprecision(17);
     const double h = 1.0 / static_cast<double>(n - 1);
-    int middle = static_cast<int>(std::round(0.5 / h));
-    middle = std::clamp(middle, 0, n - 1);
+    // 0.5 pode cair entre dois nos; interpola linearmente na direcao fixa.
+    const double position = 0.5 / h;
+    const int lower = std::clamp(static_cast<int>(std::floor(position)), 0, n - 2);
+    const double weight = position - lower;
     for (int index = 0; index < n; ++index) {
         const double coordinate = index * h;
         const double xSectionExact = exactSolution(0.5, coordinate, waveNumber);
         const double ySectionExact = exactSolution(coordinate, 0.5, waveNumber);
-        output << coordinate << ',' << values[node(middle, index, n)] << ','
-               << xSectionExact << ',' << values[node(index, middle, n)] << ','
+        const double xSectionNumeric =
+            (1.0 - weight) * values[node(lower, index, n)] +
+            weight * values[node(lower + 1, index, n)];
+        const double ySectionNumeric =
+            (1.0 - weight) * values[node(index, lower, n)] +
+            weight * values[node(index, lower + 1, n)];
+        output << coordinate << ',' << xSectionNumeric << ','
+               << xSectionExact << ',' << ySectionNumeric << ','
                << ySectionExact << '\n';
     }
 }
@@ -623,7 +652,9 @@ int main(int argc, char** argv) {
             throw std::runtime_error("Nao foi possivel criar " + normsFilename);
         }
         norms << "metodo,n,k,iteracoes,residuo_relativo,L2,ell2,L1,H1,"
-                 "H2_com_laplaciano,H1_semi,H2_semi,Hinf,solucionador\n";
+                 "H2_com_laplaciano,H1_semi,H2_semi,Hinf,solucionador,"
+                 "L2_rel,ell2_rel,L1_rel,H1_rel,H2_com_laplaciano_rel,"
+                 "H1_semi_rel,H2_semi_rel,Hinf_rel\n";
         norms << std::setprecision(17);
 
         for (const int n : options.grids) {
@@ -644,8 +675,10 @@ int main(int argc, char** argv) {
                     const SolveResult solution = solveSystem(
                         matrix, rhs, n, waveNumber, compactNinePoint,
                         options.maximumIterations, options.tolerance);
-                    const Norms errors =
+                    const NormResults normResults =
                         calculateNorms(solution.values, n, waveNumber);
+                    const Norms& errors = normResults.absolute;
+                    const Norms& rel = normResults.relative;
                     const std::string prefix = options.outputDirectory + "\\" + method +
                                                "_n" + std::to_string(n) + "_k" +
                                                waveNumberText;
@@ -656,7 +689,11 @@ int main(int argc, char** argv) {
                           << errors.l2 << ',' << errors.ell2 << ',' << errors.l1 << ','
                           << errors.h1 << ',' << errors.h2Laplacian << ','
                           << errors.h1Semi << ',' << errors.h2Semi << ','
-                          << errors.hInfinity << ',' << solution.solver << '\n';
+                          << errors.hInfinity << ',' << solution.solver << ','
+                          << rel.l2 << ',' << rel.ell2 << ',' << rel.l1 << ','
+                          << rel.h1 << ',' << rel.h2Laplacian << ','
+                          << rel.h1Semi << ',' << rel.h2Semi << ','
+                          << rel.hInfinity << '\n';
                     std::cout << method << " n=" << n << " k=" << waveNumberText
                               << " iteracoes=" << solution.iterations
                               << " solucionador=" << solution.solver

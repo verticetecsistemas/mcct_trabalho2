@@ -94,7 +94,9 @@ por exemplo: `'--k=1,1.1,1.9'`.
 ## Arquivos gerados
 
 - `normas.csv`: `L²`, `ℓ²`, `L¹`, `H¹`, `H2_com_laplaciano`,
-  `H1_semi`, `H2_semi` e `H∞` para cada combinação. A coluna `solucionador`
+  `H1_semi`, `H2_semi` e `H∞` do erro para cada combinação. As colunas
+  finais com sufixo `_rel` são essas normas divididas pela norma correspondente
+  da solução exata, `||u_h - u|| / ||u||`. A coluna `solucionador`
   indica `BiCGSTAB` ou `seno`; `iteracoes` conta apenas as iterações do BiCGSTAB.
   `residuo_relativo` é calculado diretamente como `||b - Ax||₂ / ||b||₂`.
 - `*_solucao.csv`: coordenadas, solução numérica, solução exata e erro; pode ser
@@ -110,8 +112,8 @@ devem ser gerados novamente.
 As normas são calculadas discretamente. `L²` usa a soma dos erros quadráticos
 ponderada pela área da malha; `ell2` é a norma euclidiana dos erros nodais, sem
 ponderação. `H1_semi` é a norma discreta do gradiente do erro e `H2_semi` usa
-as derivadas discretas de segunda ordem `xx`, `xy` e `yy`, contando cada uma
-uma vez. As derivadas são avaliadas nos nós interiores e ponderadas por `h²`.
+as derivadas discretas de segunda ordem `xx`, `xy` e `yy`, com a derivada mista
+contada duas vezes (`u_xy` e `u_yx`): `uxx² + 2 uxy² + uyy²`. As derivadas são avaliadas nos nós interiores e ponderadas por `h²`.
 `H¹` combina `L²` com `H1_semi`. A coluna `H2_com_laplaciano` preserva a
 medida anterior, que combina `H¹` com a norma discreta do Laplaciano; ela não
 representa a norma completa de `H²`.
